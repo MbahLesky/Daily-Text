@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_tts/flutter_tts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../features/daily_text/data/daily_text.dart';
+import 'speech_text.dart';
+import 'tts_voice.dart';
 
 enum TtsState { stopped, playing, paused }
 
@@ -24,6 +27,12 @@ class DailyTextTtsService {
       ValueNotifier<String>('');
 
   bool _isInitialized = false;
+
+  static const _voicePrefPrefix = 'tts_voice_';
+
+  TtsVoice? _activeVoice;
+  String _activeLocale = 'e';
+  String _activeText = '';
 
   void _initTts() {
     if (_isInitialized) return;
@@ -52,6 +61,10 @@ class DailyTextTtsService {
 
     _flutterTts.setErrorHandler((msg) {
       debugPrint('TTS Error: $msg');
+      if (_activeVoice?.needsNetwork ?? false) {
+        _retryWithOfflineVoice();
+        return;
+      }
       stateNotifier.value = TtsState.stopped;
       currentSectionNotifier.value = '';
     });
@@ -87,6 +100,67 @@ class DailyTextTtsService {
     }
   }
 
+  /// Voices available for [locale], most natural first.
+  Future<List<TtsVoice>> voicesFor(String locale) async {
+    try {
+      final raw = await _flutterTts.getVoices as List<dynamic>? ?? const [];
+      final voices = raw.whereType<Map>().map(TtsVoice.fromMap).nonNulls.toList();
+      return TtsVoice.rank(voices, mapLanguage(locale));
+    } catch (e) {
+      debugPrint('Error listing voices: $e');
+      return const [];
+    }
+  }
+
+  /// The voice used for [locale]: the user's choice if it is still installed,
+  /// otherwise the most natural one.
+  Future<TtsVoice?> selectedVoice(String locale) async {
+    final voices = await voicesFor(locale);
+    if (voices.isEmpty) return null;
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getString('$_voicePrefPrefix$locale');
+    return voices.firstWhere((v) => v.name == saved, orElse: () => voices.first);
+  }
+
+  /// Remembers [voice] for [locale] and plays [sample] so it can be judged.
+  Future<void> chooseVoice(String locale, TtsVoice voice, String sample) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('$_voicePrefPrefix$locale', voice.name);
+    await stop();
+    await _speak(SpeechText.scripture(sample, locale: locale), locale, voice);
+  }
+
+  Future<void> _speak(String text, String locale, TtsVoice? voice) async {
+    _activeText = text;
+    _activeLocale = locale;
+    _activeVoice = voice;
+
+    await _flutterTts.setLanguage(mapLanguage(locale));
+    if (voice != null) {
+      await _flutterTts.setVoice({'name': voice.name, 'locale': voice.locale});
+    }
+    // Default rate: 0.5 in flutter_tts corresponds to normal 1.0x speed on Android/iOS
+    await _flutterTts.setSpeechRate((speechRateNotifier.value * 0.5).clamp(0.1, 1.0));
+    await _flutterTts.setPitch(1.0);
+    await _flutterTts.setVolume(1.0);
+
+    stateNotifier.value = TtsState.playing;
+    await _flutterTts.speak(text);
+  }
+
+  /// Online voices fail without a connection, so start again with the best
+  /// voice stored on the phone.
+  Future<void> _retryWithOfflineVoice() async {
+    final voices = await voicesFor(_activeLocale);
+    final offline = voices.where((v) => !v.needsNetwork).firstOrNull;
+    try {
+      await _speak(_activeText, _activeLocale, offline);
+    } catch (e) {
+      debugPrint('Error retrying with an offline voice: $e');
+      stateNotifier.value = TtsState.stopped;
+    }
+  }
+
   /// Starts speaking the given [dailyText].
   /// If [full] is true, speaks date, scripture, and commentary.
   /// If [full] is false, speaks only date and theme scripture.
@@ -97,15 +171,6 @@ class DailyTextTtsService {
     try {
       await stop();
 
-      final langCode = mapLanguage(dailyText.locale);
-      await _flutterTts.setLanguage(langCode);
-
-      // Default rate: 0.5 in flutter_tts corresponds to normal 1.0x speed on Android/iOS
-      final adjustedRate = (speechRateNotifier.value * 0.5).clamp(0.1, 1.0);
-      await _flutterTts.setSpeechRate(adjustedRate);
-      await _flutterTts.setPitch(1.0);
-      await _flutterTts.setVolume(1.0);
-
       final dateSpeech = dailyText.dateTitle.isNotEmpty
           ? dailyText.dateTitle
           : 'Today\'s scripture';
@@ -113,18 +178,19 @@ class DailyTextTtsService {
       final buffer = StringBuffer();
       buffer.writeln(dateSpeech);
       buffer.writeln('. ');
-      buffer.writeln(dailyText.scripture);
+      buffer.writeln(SpeechText.scripture(dailyText.scripture, locale: dailyText.locale));
 
       if (full && dailyText.comment.isNotEmpty) {
         buffer.writeln('. ');
-        buffer.writeln(dailyText.comment);
+        buffer.writeln(SpeechText.comment(dailyText.comment));
       }
 
       currentSectionNotifier.value = full ? 'Reading full daily text' : 'Reading scripture';
-      stateNotifier.value = TtsState.playing;
-
-      final textToSpeak = _sanitizeTextForSpeech(buffer.toString());
-      await _flutterTts.speak(textToSpeak);
+      await _speak(
+        buffer.toString().replaceAll(RegExp(r'\s+'), ' ').trim(),
+        dailyText.locale,
+        await selectedVoice(dailyText.locale),
+      );
     } catch (e) {
       debugPrint('Error starting TTS: $e');
       stateNotifier.value = TtsState.stopped;
@@ -168,19 +234,6 @@ class DailyTextTtsService {
       final adjustedRate = (rate * 0.5).clamp(0.1, 1.0);
       await _flutterTts.setSpeechRate(adjustedRate);
     } catch (_) {}
-  }
-
-  /// Cleans up special characters and HTML-like artifacts for natural voice synthesis.
-  static String _sanitizeTextForSpeech(String text) {
-    return text
-        .replaceAll('—', ', ') // Replace em-dash with pause
-        .replaceAll('–', ', ')
-        .replaceAll('“', '"')
-        .replaceAll('”', '"')
-        .replaceAll('‘', "'")
-        .replaceAll('’', "'")
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
   }
 
   void dispose() {

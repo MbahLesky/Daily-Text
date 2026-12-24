@@ -15,6 +15,7 @@ import 'core/home_widget/home_widget_service.dart';
 import 'core/notifications/notification_service.dart';
 import 'core/theme/theme_provider.dart';
 import 'core/tts/daily_text_tts_service.dart';
+import 'core/tts/voice_picker.dart';
 import 'features/daily_text/data/daily_text.dart';
 import 'features/daily_text/data/daily_text_service.dart';
 import 'features/daily_text/data/language_preference.dart';
@@ -298,6 +299,7 @@ class _DailyTextScreenState extends State<DailyTextScreen> {
   void _showTtsSettingsSheet(DailyText dailyText) {
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
@@ -371,7 +373,19 @@ class _DailyTextScreenState extends State<DailyTextScreen> {
                         ),
                     ],
                   ),
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 8),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.graphic_eq, color: Color(0xFF2C4D75)),
+                    title: const Text('Choose Voice'),
+                    subtitle: const Text('Listen to the voices on this phone and pick one'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      showVoicePicker(this.context, _ttsService, dailyText);
+                    },
+                  ),
+                  const SizedBox(height: 12),
                   const Text(
                     'Reading Options',
                     style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
