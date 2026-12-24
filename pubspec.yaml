@@ -27,6 +27,7 @@ dependencies:
   sqflite_common_ffi_web: ^1.2.0
   flutter_tts: ^4.2.5
   provider: ^6.1.5+1
+  flutter_timezone: ^5.1.1
 
 dev_dependencies:
   flutter_test:

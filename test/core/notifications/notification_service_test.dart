@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jw_daily_text_widget/core/notifications/notification_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -53,6 +54,26 @@ void main() {
   });
 
   group('NotificationService scheduling logic', () {
+    test('initialize uses the device time zone, not UTC', () async {
+      const channel = MethodChannel('flutter_timezone');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        channel,
+        (_) async => {'identifier': 'Africa/Douala'},
+      );
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(channel, null);
+        tz.setLocalLocation(tz.UTC);
+      });
+
+      await NotificationService.instance.initialize();
+
+      expect(tz.local.name, 'Africa/Douala');
+      final next = NotificationService.instance.nextInstanceOfTime(7, 0);
+      expect(next.toUtc().hour, 6);
+    });
+
     test('nextInstanceOfTime schedules for today if target time is in the future', () {
       final service = NotificationService.instance;
 

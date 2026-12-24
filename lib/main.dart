@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -15,6 +17,7 @@ import 'core/theme/theme_provider.dart';
 import 'core/tts/daily_text_tts_service.dart';
 import 'features/daily_text/data/daily_text.dart';
 import 'features/daily_text/data/daily_text_service.dart';
+import 'features/daily_text/data/language_preference.dart';
 import 'features/favorites/data/favorites_database.dart';
 import 'features/favorites/presentation/favorites_screen.dart';
 
@@ -39,16 +42,20 @@ Future<void> main() async {
     }
   }
 
+  final language = await LanguagePreference.load();
+
   runApp(
     ChangeNotifierProvider(
       create: (_) => ThemeProvider(),
-      child: const DailyTextApp(),
+      child: DailyTextApp(initialLanguage: language),
     ),
   );
 }
 
 class DailyTextApp extends StatelessWidget {
-  const DailyTextApp({super.key});
+  const DailyTextApp({super.key, required this.initialLanguage});
+
+  final WolLanguage initialLanguage;
 
   @override
   Widget build(BuildContext context) {
@@ -60,13 +67,15 @@ class DailyTextApp extends StatelessWidget {
       theme: ThemeProvider.lightTheme,
       darkTheme: ThemeProvider.darkTheme,
       themeMode: themeProvider.themeMode,
-      home: const DailyTextScreen(),
+      home: DailyTextScreen(initialLanguage: initialLanguage),
     );
   }
 }
 
 class DailyTextScreen extends StatefulWidget {
-  const DailyTextScreen({super.key});
+  const DailyTextScreen({super.key, required this.initialLanguage});
+
+  final WolLanguage initialLanguage;
 
   @override
   State<DailyTextScreen> createState() => _DailyTextScreenState();
@@ -74,7 +83,7 @@ class DailyTextScreen extends StatefulWidget {
 
 class _DailyTextScreenState extends State<DailyTextScreen> {
   DateTime _selectedDate = DateTime.now();
-  WolLanguage _selectedLanguage = WolLanguage.supportedLanguages.first; // English
+  late WolLanguage _selectedLanguage = widget.initialLanguage;
 
   late DailyTextService _service;
   Future<DailyText>? _dailyTextFuture;
@@ -95,6 +104,10 @@ class _DailyTextScreenState extends State<DailyTextScreen> {
     _loadDailyText(forceRefresh: false);
     _refreshCachedCount();
     _checkFavoriteStatus(_selectedDate);
+    // Asked once the UI is up, so the system prompt has something behind it.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      NotificationService.instance.requestPermissionIfNeeded();
+    });
   }
 
   @override
@@ -204,23 +217,48 @@ class _DailyTextScreenState extends State<DailyTextScreen> {
     required DateTime date,
     required bool forceRefresh,
   }) async {
-    final result = await _service.fetchDailyText(
+    final service = _service;
+    final result = await service.fetchDailyText(
       date: date,
       forceRefresh: forceRefresh,
-      overrideRsconf: _selectedLanguage.rsconf,
-      overrideLocale: _selectedLanguage.locale,
     );
+
+    // The user moved to another day or language while this was loading.
+    if (!identical(service, _service) || date != _selectedDate) return result;
 
     _latestFetchedText = result;
 
-    // Sync today to native Android home screen widget
-    final isToday = _isSameDay(date, DateTime.now());
-    if (isToday) {
-      await HomeWidgetService.updateWidget(result);
+    if (_isSameDay(date, DateTime.now())) {
+      unawaited(_syncWidget());
     }
 
     _refreshCachedCount();
     return result;
+  }
+
+  /// Shows what is already cached on the widget, then downloads the days it
+  /// will need next so it can change over at midnight without the network.
+  Future<void> _syncWidget() async {
+    final service = _service;
+
+    Future<void> publishCachedDays() async {
+      final days = await service.getCachedDays(
+        startDate: DateTime.now(),
+        count: HomeWidgetService.daysAhead,
+      );
+      // Skip if the language changed meanwhile; its own sync takes over.
+      if (identical(service, _service)) {
+        await HomeWidgetService.updateWidget(days);
+      }
+    }
+
+    await publishCachedDays();
+    final downloaded = await service.prefetchDays(
+      startDate: DateTime.now(),
+      count: HomeWidgetService.daysAhead,
+    );
+    if (downloaded > 0) await publishCachedDays();
+    if (mounted) await _refreshCachedCount();
   }
 
   bool _isSameDay(DateTime a, DateTime b) {
@@ -242,6 +280,7 @@ class _DailyTextScreenState extends State<DailyTextScreen> {
       _selectedLanguage = newLang;
       _updateService();
     });
+    unawaited(LanguagePreference.save(newLang));
     _loadDailyText(forceRefresh: true);
   }
 
@@ -1260,11 +1299,30 @@ class _DailyTextScreenState extends State<DailyTextScreen> {
                         ),
                         value: enabled,
                         onChanged: (val) async {
-                          await NotificationService.instance.updateReminderSettings(
+                          final allowed =
+                              await NotificationService.instance.updateReminderSettings(
                             enabled: val,
                             hour: time.hour,
                             minute: time.minute,
                           );
+                          if (!allowed && context.mounted) {
+                            await showDialog<void>(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                title: const Text('Notifications are blocked'),
+                                content: const Text(
+                                  'Allow notifications for this app in your phone settings, '
+                                  'then turn the reminder on again.',
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(ctx),
+                                    child: const Text('OK'),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }
                           setSheetState(() {});
                         },
                       ),
@@ -1799,13 +1857,11 @@ class _DailyTextScreenState extends State<DailyTextScreen> {
                   Expanded(
                     child: OutlinedButton.icon(
                       onPressed: () async {
-                        if (_latestFetchedText != null) {
-                          await HomeWidgetService.updateWidget(_latestFetchedText!);
-                        }
+                        await _syncWidget();
                         if (context.mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
                             const SnackBar(
-                              content: Text('Widget updated with current text!'),
+                              content: Text("Widget updated with today's text!"),
                               behavior: SnackBarBehavior.floating,
                             ),
                           );
@@ -2498,7 +2554,7 @@ class _DailyTextScreenState extends State<DailyTextScreen> {
                   TextButton.icon(
                     style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
                     onPressed: () async {
-                      await HomeWidgetService.updateWidget(dailyText);
+                      await _syncWidget();
                       if (context.mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(

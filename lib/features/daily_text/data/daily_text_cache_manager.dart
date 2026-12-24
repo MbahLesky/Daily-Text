@@ -31,6 +31,7 @@ class DailyTextCacheManager {
     return 'jw_dt_index_${rsconf}_$locale';
   }
 
+  /// No longer written; kept so [clearAll] removes it from older installs.
   static const String _lastKnownKey = 'jw_dt_last_known_entry';
 
   /// Saves a [DailyText] into local storage and updates the cache index.
@@ -44,10 +45,9 @@ class DailyTextCacheManager {
       // Save item data
       await prefs.setString(key, jsonString);
 
-      // Save as latest known entry for fallback
-      await prefs.setString(_lastKnownKey, jsonString);
-
-      // Maintain list of cached dates for offline browsing
+      // Maintain list of cached dates for offline browsing. Reload first: the
+      // background isolate may have added dates this isolate hasn't seen.
+      await prefs.reload();
       final indexKey = _indexKey(dailyText.rsconf, dailyText.locale);
       final existingIndex = prefs.getStringList(indexKey) ?? <String>[];
       if (!existingIndex.contains(dateKey)) {
@@ -69,7 +69,12 @@ class DailyTextCacheManager {
     try {
       final prefs = await _getPrefs();
       final key = _cacheKey(date, rsconf, locale);
-      final raw = prefs.getString(key);
+      var raw = prefs.getString(key);
+      if (raw == null) {
+        // The background isolate may have downloaded it since the last read.
+        await prefs.reload();
+        raw = prefs.getString(key);
+      }
       if (raw != null) {
         final map = jsonDecode(raw) as Map<String, dynamic>;
         return DailyText.fromCache(map);
@@ -93,20 +98,6 @@ class DailyTextCacheManager {
     } catch (_) {
       return false;
     }
-  }
-
-  /// Retrieves the most recently viewed or saved daily text entry.
-  /// Used as a resilient offline fallback when the specific target date is not cached.
-  Future<DailyText?> getLastSaved() async {
-    try {
-      final prefs = await _getPrefs();
-      final raw = prefs.getString(_lastKnownKey);
-      if (raw != null) {
-        final map = jsonDecode(raw) as Map<String, dynamic>;
-        return DailyText.fromCache(map);
-      }
-    } catch (_) {}
-    return null;
   }
 
   /// Retrieves all cached dates currently available offline for the specified language.

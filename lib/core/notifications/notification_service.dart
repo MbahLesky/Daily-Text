@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
@@ -27,6 +28,7 @@ class NotificationService {
       'Reminds you to read Examining the Scriptures Daily each morning';
 
   static const String _prefEnabledKey = 'notification_reminder_enabled';
+  static const String _prefPermissionAskedKey = 'notification_permission_asked';
   static const String _prefHourKey = 'notification_reminder_hour';
   static const String _prefMinuteKey = 'notification_reminder_minute';
 
@@ -37,6 +39,7 @@ class NotificationService {
     try {
       // 1. Initialize timezone database for zoned scheduling
       tz.initializeTimeZones();
+      await _useDeviceTimeZone();
 
       // 2. Initialize settings for supported platforms
       const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
@@ -96,6 +99,37 @@ class NotificationService {
     }
   }
 
+  /// Points [tz.local] at the device's time zone. Without this it stays UTC
+  /// and every reminder fires at the wrong hour.
+  Future<void> _useDeviceTimeZone() async {
+    if (kIsWeb) return;
+    try {
+      final timeZone = await FlutterTimezone.getLocalTimezone();
+      tz.setLocalLocation(tz.getLocation(timeZone.identifier));
+    } catch (e) {
+      debugPrint('Could not read the device time zone, using UTC: $e');
+    }
+  }
+
+  /// Asks for notification permission once, on first launch, because the
+  /// reminder is on by default. If refused, the reminder is switched off so
+  /// the settings show what will really happen.
+  Future<void> requestPermissionIfNeeded() async {
+    if (!await isReminderEnabled()) return;
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool(_prefPermissionAskedKey) ?? false) return;
+
+    final granted = await requestPermission();
+    await prefs.setBool(_prefPermissionAskedKey, true);
+    final time = await getReminderTime();
+    if (granted) {
+      await scheduleDailyReminder(hour: time.hour, minute: time.minute);
+    } else {
+      await prefs.setBool(_prefEnabledKey, false);
+      await cancelReminder();
+    }
+  }
+
   /// Requests runtime notification permission on Android 13+ / iOS.
   Future<bool> requestPermission() async {
     try {
@@ -142,7 +176,8 @@ class NotificationService {
   }
 
   /// Updates and persists the reminder preferences, scheduling or cancelling accordingly.
-  Future<void> updateReminderSettings({
+  /// Returns false, leaving the reminder off, if notifications are not allowed.
+  Future<bool> updateReminderSettings({
     required bool enabled,
     required int hour,
     required int minute,
@@ -150,12 +185,13 @@ class NotificationService {
     String? body,
   }) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_prefEnabledKey, enabled);
+    final allowed = !enabled || await requestPermission();
+    final active = enabled && allowed;
+    await prefs.setBool(_prefEnabledKey, active);
     await prefs.setInt(_prefHourKey, hour);
     await prefs.setInt(_prefMinuteKey, minute);
 
-    if (enabled) {
-      await requestPermission();
+    if (active) {
       await scheduleDailyReminder(
         hour: hour,
         minute: minute,
@@ -165,6 +201,7 @@ class NotificationService {
     } else {
       await cancelReminder();
     }
+    return allowed;
   }
 
   /// Calculates the next daily instance of the specified [hour] and [minute].

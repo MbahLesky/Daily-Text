@@ -34,7 +34,7 @@ class WolLanguage {
     WolLanguage(name: 'Italian', nativeName: 'Italiano', locale: 'i', rsconf: '6'),
     WolLanguage(name: 'Japanese', nativeName: '日本語', locale: 'j', rsconf: '7'),
     WolLanguage(name: 'Tagalog', nativeName: 'Tagalog', locale: 'tg', rsconf: '27'),
-    WolLanguage(name: 'Russian', nativeName: 'Русский', locale: 'u', rsconf: '32'),
+    WolLanguage(name: 'Russian', nativeName: 'Русский', locale: 'u', rsconf: '2'),
   ];
 }
 
@@ -46,7 +46,9 @@ class DailyTextService {
     this.rsconf = '1',
     this.locale = 'e',
     DailyTextCacheManager? cacheManager,
-  }) : cacheManager = cacheManager ?? DailyTextCacheManager();
+    http.Client? httpClient,
+  })  : cacheManager = cacheManager ?? DailyTextCacheManager(),
+        _httpClient = httpClient ?? http.Client();
 
   /// WOL's region/subdomain code for the language edition (e.g. '1' = English).
   final String rsconf;
@@ -56,6 +58,8 @@ class DailyTextService {
 
   /// Local caching layer for persistent offline storage.
   final DailyTextCacheManager cacheManager;
+
+  final http.Client _httpClient;
 
   static const int _maxRetries = 2;
   static const Duration _requestTimeout = Duration(seconds: 12);
@@ -93,7 +97,8 @@ class DailyTextService {
   /// 1. If [forceRefresh] is false, checks local offline cache first.
   /// 2. If not found or forced, fetches from network with retries.
   /// 3. On network success, saves the scripture to offline cache.
-  /// 4. On network failure, falls back to local cache or last known entry.
+  /// 4. On network failure, falls back to the cached copy of that same day and
+  ///    language, or throws. Another day's text is never substituted.
   Future<DailyText> fetchDailyText({
     DateTime? date,
     bool forceRefresh = false,
@@ -123,7 +128,7 @@ class DailyTextService {
     for (final uri in candidateUris) {
       for (var attempt = 0; attempt <= _maxRetries; attempt++) {
         try {
-          final response = await http.get(
+          final response = await _httpClient.get(
             uri,
             headers: {
               'Accept': 'application/json, text/plain, */*',
@@ -171,7 +176,7 @@ class DailyTextService {
       targetDate,
       rsconf: activeRsconf,
       locale: activeLocale,
-    ) ?? await cacheManager.getLastSaved();
+    );
 
     if (fallbackCache != null) {
       return fallbackCache.copyWith(isCached: true);
@@ -181,13 +186,15 @@ class DailyTextService {
   }
 
   /// Prefetches a range of upcoming days to ensure offline availability.
+  /// Stops at the first failure: the device is offline or the next edition is
+  /// not out yet, so the later days would fail as well.
   Future<int> prefetchDays({
     required DateTime startDate,
     int count = 7,
   }) async {
     int saved = 0;
     for (int i = 0; i < count; i++) {
-      final date = startDate.add(Duration(days: i));
+      final date = _dayAfter(startDate, i);
       try {
         final hasCached = await cacheManager.hasCache(date, rsconf: rsconf, locale: locale);
         if (!hasCached) {
@@ -196,10 +203,33 @@ class DailyTextService {
         }
       } catch (e) {
         debugPrint('Prefetch failed for date $date: $e');
+        break;
       }
     }
     return saved;
   }
+
+  /// Returns whichever of the [count] days from [startDate] are cached.
+  Future<List<DailyText>> getCachedDays({
+    required DateTime startDate,
+    required int count,
+  }) async {
+    final days = <DailyText>[];
+    for (int i = 0; i < count; i++) {
+      final day = await cacheManager.get(
+        _dayAfter(startDate, i),
+        rsconf: rsconf,
+        locale: locale,
+      );
+      if (day != null) days.add(day);
+    }
+    return days;
+  }
+
+  /// Calendar arithmetic, because adding 24 hours can skip or repeat a day
+  /// when daylight saving time changes.
+  static DateTime _dayAfter(DateTime start, int days) =>
+      DateTime(start.year, start.month, start.day + days);
 
   /// Retrieves all cached daily text records for offline reading.
   Future<List<DailyText>> getAllCachedEntries() =>

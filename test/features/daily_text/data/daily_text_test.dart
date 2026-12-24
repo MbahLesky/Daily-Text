@@ -212,20 +212,6 @@ void main() {
       expect(dates.length, 2);
     });
 
-    test('retrieves last saved entry as fallback', () async {
-      final sample = DailyText(
-        scripture: 'Last verse',
-        comment: 'Last comment',
-        date: DateTime(2026, 10, 8),
-      );
-
-      await cacheManager.save(sample);
-
-      final last = await cacheManager.getLastSaved();
-      expect(last, isNotNull);
-      expect(last!.scripture, 'Last verse');
-    });
-
     test('clears offline cache', () async {
       await cacheManager.save(DailyText(
         scripture: 'V',
