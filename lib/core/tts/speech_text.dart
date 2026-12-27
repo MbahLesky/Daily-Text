@@ -1,9 +1,32 @@
+import '../../features/daily_text/data/daily_text.dart';
+
 /// Turns printed daily text into something that sounds natural read aloud.
 class SpeechText {
   const SpeechText._();
 
   static final _citation = RegExp(r'\d+:\d+');
   static final _parenthetical = RegExp(r'\s*\(([^()]*)\)');
+
+  /// Everything read aloud for [text]: the date and scripture, plus the
+  /// comment if [full].
+  static List<String> sections(DailyText text, {bool full = true}) => [
+        _tidy(text.dateTitle.isEmpty ? "Today's scripture" : text.dateTitle),
+        scripture(text.scripture, locale: text.locale),
+        if (full && text.comment.isNotEmpty) comment(text.comment),
+      ];
+
+  /// [sections] as one script for the AI voice.
+  static String forAi(DailyText text, {bool full = true}) => _script(sections(text, full: full));
+
+  /// Only the scripture, for trying out an AI voice.
+  static String sampleForAi(DailyText text) =>
+      _script([scripture(text.scripture, locale: text.locale)]);
+
+  /// Angle brackets and pipes are commands to the AI voice, so any in the
+  /// text itself are dropped.
+  static String _script(List<String> sections) => sections
+      .map((s) => s.replaceAll(RegExp('[<>|]'), ''))
+      .join(' <short pause> ');
 
   /// Removes parentheses that only hold scripture citations, which interrupt
   /// the sentence when spoken, and tidies punctuation for the voice.

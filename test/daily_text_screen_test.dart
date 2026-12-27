@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jw_daily_text_widget/core/home_widget/home_widget_service.dart';
 import 'package:jw_daily_text_widget/core/theme/theme_provider.dart';
@@ -35,6 +36,7 @@ void main() {
     });
 
     SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
     final spanish = WolLanguage.supportedLanguages.firstWhere((l) => l.locale == 's');
     final cache = DailyTextCacheManager();
     final now = DateTime.now();

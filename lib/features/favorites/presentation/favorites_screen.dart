@@ -316,7 +316,9 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      isPlaying ? 'Reading Favorite Scripture…' : 'Audio Paused',
+                      ttsState == TtsState.loading
+                          ? 'Preparing AI Voice…'
+                          : (isPlaying ? 'Reading Favorite Scripture…' : 'Audio Paused'),
                       style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                     ),
                   ),

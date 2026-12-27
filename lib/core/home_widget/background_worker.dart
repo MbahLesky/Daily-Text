@@ -3,6 +3,7 @@ import 'package:workmanager/workmanager.dart';
 
 import '../../features/daily_text/data/daily_text_service.dart';
 import '../../features/daily_text/data/language_preference.dart';
+import '../tts/gemini_readings.dart';
 import 'home_widget_service.dart';
 
 /// Identifier for the periodic background refresh task.
@@ -37,6 +38,8 @@ Future<bool> refreshWidgetInBackground({DailyTextService? service}) async {
       count: HomeWidgetService.daysAhead,
     );
     await HomeWidgetService.updateWidget(days);
+    // Today and tomorrow, so listening starts at once and works offline.
+    await GeminiReadings().prepare(days.take(2));
 
     return await activeService.cacheManager.hasCache(
       DateTime.now(),

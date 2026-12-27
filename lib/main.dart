@@ -287,7 +287,9 @@ class _DailyTextScreenState extends State<DailyTextScreen> {
 
   Future<void> _toggleTts(DailyText dailyText) async {
     final state = _ttsService.stateNotifier.value;
-    if (state == TtsState.playing) {
+    if (state == TtsState.loading) {
+      await _ttsService.stop();
+    } else if (state == TtsState.playing) {
       await _ttsService.pause();
     } else if (state == TtsState.paused) {
       await _ttsService.resume(dailyText);
@@ -378,7 +380,7 @@ class _DailyTextScreenState extends State<DailyTextScreen> {
                     contentPadding: EdgeInsets.zero,
                     leading: const Icon(Icons.graphic_eq, color: Color(0xFF2C4D75)),
                     title: const Text('Choose Voice'),
-                    subtitle: const Text('Listen to the voices on this phone and pick one'),
+                    subtitle: const Text('Pick an AI voice or one from this phone'),
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () {
                       Navigator.pop(ctx);
@@ -2229,8 +2231,7 @@ class _DailyTextScreenState extends State<DailyTextScreen> {
           if (ttsState == TtsState.stopped) {
             return const SizedBox.shrink();
           }
-          final isPlaying = ttsState == TtsState.playing;
-          return _buildTtsPlayerBar(context, isPlaying);
+          return _buildTtsPlayerBar(context, ttsState);
         },
       ),
     );
@@ -2595,7 +2596,9 @@ class _DailyTextScreenState extends State<DailyTextScreen> {
     );
   }
 
-  Widget _buildTtsPlayerBar(BuildContext context, bool isPlaying) {
+  Widget _buildTtsPlayerBar(BuildContext context, TtsState ttsState) {
+    final isPlaying = ttsState == TtsState.playing;
+    final isLoading = ttsState == TtsState.loading;
     final theme = Theme.of(context);
     final currentRate = _ttsService.speechRateNotifier.value;
     final currentSection = _ttsService.currentSectionNotifier.value;
@@ -2631,7 +2634,9 @@ class _DailyTextScreenState extends State<DailyTextScreen> {
                 shape: BoxShape.circle,
               ),
               child: Icon(
-                isPlaying ? Icons.record_voice_over : Icons.pause,
+                isLoading
+                    ? Icons.hourglass_top
+                    : (isPlaying ? Icons.record_voice_over : Icons.pause),
                 color: isPlaying ? const Color(0xFFB57C2F) : const Color(0xFF2C4D75),
                 size: 20,
               ),
@@ -2643,7 +2648,9 @@ class _DailyTextScreenState extends State<DailyTextScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    isPlaying ? 'Reading Daily Text…' : 'Reading Paused',
+                    isLoading
+                        ? 'Preparing AI Voice…'
+                        : (isPlaying ? 'Reading Daily Text…' : 'Reading Paused'),
                     style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                   ),
                   Text(
@@ -2679,7 +2686,7 @@ class _DailyTextScreenState extends State<DailyTextScreen> {
               icon: Icon(isPlaying ? Icons.pause_circle_filled : Icons.play_circle_fill),
               color: const Color(0xFF2C4D75),
               iconSize: 32,
-              onPressed: () {
+              onPressed: isLoading ? null : () {
                 if (_latestFetchedText != null) {
                   _toggleTts(_latestFetchedText!);
                 }

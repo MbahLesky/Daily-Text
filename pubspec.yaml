@@ -28,6 +28,10 @@ dependencies:
   flutter_tts: ^4.2.5
   provider: ^6.1.5+1
   flutter_timezone: ^5.1.1
+  just_audio: ^0.10.6
+  path_provider: ^2.1.7
+  flutter_secure_storage: ^11.2.0
+  crypto: ^3.0.8
 
 dev_dependencies:
   flutter_test:
