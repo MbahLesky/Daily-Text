@@ -29,6 +29,11 @@ android {
         versionName = flutter.versionName
     }
 
+    // Lint runs out of the memory allowed in gradle.properties.
+    lint {
+        checkReleaseBuilds = false
+    }
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.
